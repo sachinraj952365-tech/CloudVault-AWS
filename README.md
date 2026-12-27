@@ -2,7 +2,10 @@
 
 CloudVault is a Python/Flask academic file storage dashboard designed to organize student study notes by **Department** (`IT`, `CSE`, `ECE`, `EE`, `ME`, `CE`, `Other`) and **Semester** (`Sem1`–`Sem8`). It supports dual storage backends—**Local Disk** for offline development and **Amazon S3** (via `boto3[crt]`) for durable cloud object storage—through a clean, zero-configuration storage abstraction layer.
 
-> **Deployment & Access Notice:** CloudVault is designed as a single-user academic storage system **privately hosted on Amazon EC2 (`127.0.0.1:5000`) and accessed exclusively through an SSH tunnel at `http://127.0.0.1:8080`** (local port `8080` → EC2 port `5000`). It **does not currently include user authentication or public internet access**, and should not be exposed directly to the public internet.
+> **Live Demo & Access Notice:** CloudVault is deployed on **Amazon EC2** (`Python 3.12`, **Gunicorn** + **systemd**), backed by **Amazon S3** via a **least-privilege IAM role**, and served publicly over an **Ngrok HTTPS tunnel protected by HTTP Basic Authentication**.
+>
+> - **Live Demo URL:** https://stencil-undivided-mullets.ngrok-free.dev/
+> - **Access:** Protected by Basic Auth (shared demo credentials are intentionally omitted from this repository; see [Password-Protected Demo Limitations](#password-protected-demo-limitations)).
 
 ---
 
@@ -21,7 +24,9 @@ CloudVault is a Python/Flask academic file storage dashboard designed to organiz
 - [EC2 Deployment](#ec2-deployment)
 - [Gunicorn Configuration (1 Worker, gthread, 4 Threads)](#gunicorn-configuration-1-worker-gthread-4-threads)
 - [systemd Service Setup](#systemd-service-setup)
-- [Secure SSH Tunnel Instructions](#secure-ssh-tunnel-instructions)
+- [Ngrok HTTPS Tunnel & Basic Authentication](#ngrok-https-tunnel--basic-authentication)
+- [Optional Private Access via SSH Tunnel](#optional-private-access-via-ssh-tunnel)
+- [Password-Protected Demo Limitations](#password-protected-demo-limitations)
 - [Testing Results](#testing-results)
 - [Future Improvements](#future-improvements)
 
@@ -78,8 +83,9 @@ CloudVault addresses these issues with structured `notes/<Dept>/Sem<N>/` key pre
 | **WSGI Server** | Gunicorn (1 worker, `gthread`, 4 threads) | Production-ready concurrent serving on EC2 `127.0.0.1:5000` |
 | **Process Manager** | `systemd` | Automatic startup on boot, restart-on-failure, environment injection on EC2 |
 | **Frontend** | HTML5, Jinja2, CSS3, Vanilla JS | Responsive dashboard without heavy frontend frameworks |
-| **Cloud Services** | Amazon S3, AWS IAM, Amazon EC2 | Private object storage, least-privilege role, private compute host |
-| **Access Transport** | OpenSSH Local Port Forwarding | Encrypted localhost tunnel without exposing public HTTP ports |
+| **Cloud Services** | Amazon S3, AWS IAM, Amazon EC2 | Private object storage, least-privilege IAM instance role, cloud compute host |
+| **Tunnel & Auth** | Ngrok HTTPS Tunnel + HTTP Basic Auth | Public TLS-encrypted demo URL (`https://stencil-undivided-mullets.ngrok-free.dev/`) with edge Basic Auth gate |
+| **Admin Transport** | OpenSSH Local Port Forwarding (optional) | Private administrative access (`127.0.0.1:8080` → `127.0.0.1:5000`) |
 
 ---
 
@@ -87,28 +93,30 @@ CloudVault addresses these issues with structured `notes/<Dept>/Sem<N>/` key pre
 
 ```mermaid
 flowchart LR
-    User["User Browser (http://127.0.0.1:8080)"]
-    Tunnel["SSH Tunnel (-L 8080:127.0.0.1:5000)"]
+    User["User Browser (HTTPS Client)"]
+    Ngrok["Ngrok Edge Tunnel (TLS + HTTP Basic Auth Gate)"]
 
-    subgraph EC2["Private Amazon EC2 Instance (Python 3.12, No Public HTTP)"]
+    subgraph EC2["Amazon EC2 Instance (Python 3.12, No Public Flask Port)"]
+        NgrokAgent["Ngrok Agent (Forwards to 127.0.0.1:5000)"]
         Systemd["systemd Service (cloudvault.service, Auto-Start)"]
         Gunicorn["Gunicorn WSGI (1 Worker, gthread, 4 Threads, 127.0.0.1:5000)"]
         Flask["Flask App (app.py: CSRF, 5 MiB Limit, Trusted Hosts)"]
         Storage["Storage Layer (storage.py: Key Validation & Mode Switch)"]
-        IMDS["EC2 IAM Instance Profile (IMDSv2 Temporary STS Creds)"]
+        IMDS["EC2 IAM Instance Profile (Least-Privilege STS Creds)"]
         LocalDisk["Local Disk (uploads/)"]
     end
 
     S3["Private Amazon S3 Bucket (SSE-S3, Block Public Access)"]
 
-    User -->|"Localhost Request"| Tunnel
-    Tunnel -->|"Encrypted SSH (Port 22)"| Gunicorn
+    User -->|"https://stencil-undivided-mullets.ngrok-free.dev/"| Ngrok
+    Ngrok -->|"Encrypted Tunnel (Auth Verified)"| NgrokAgent
+    NgrokAgent -->|"Localhost HTTP"| Gunicorn
     Systemd -.->|"Manages Lifecycle"| Gunicorn
     Gunicorn --> Flask
     Flask --> Storage
     Storage -->|"S3_BUCKET unset"| LocalDisk
     Storage -->|"S3_BUCKET set (SigV4)"| S3
-    IMDS -.->|"Short-lived IAM Role Creds"| Storage
+    IMDS -.->|"Temporary IAM Role Creds"| Storage
     S3 -.->|"60s Presigned GetObject URL"| User
 ```
 
@@ -242,12 +250,12 @@ $env:S3_BUCKET   = "<your-s3-bucket-name>"
 
 ## EC2 Deployment
 
-CloudVault is **privately hosted on EC2** (running **Python 3.12**) and is **not exposed to the public internet**:
+CloudVault is deployed on an **Amazon EC2** instance running **Python 3.12** with no public application port (`5000`/`80`/`443`) opened in the EC2 Security Group:
 
-1. **Launch EC2 Instance:**
-   - AMI: Amazon Linux 2023 or Ubuntu LTS (with **Python 3.12**).
-   - IAM Instance Profile: Attach your least-privilege CloudVault EC2 role.
-   - Security Group Inbound Rules: Allow **TCP Port 22 (SSH) only from your trusted IP** (`My IP`). **Do not open ports 80, 443, 5000, or 8080 publicly.**
+1. **EC2 Instance & IAM Setup:**
+   - AMI: Amazon Linux 2023 or Ubuntu LTS with **Python 3.12**.
+   - IAM Instance Profile: Least-privilege CloudVault EC2 role attached (using [iam-policy.json](iam-policy.json)).
+   - Security Group Inbound Rules: Allow **TCP Port 22 (SSH) only from your trusted IP** (`My IP`). Gunicorn stays bound to `127.0.0.1:5000` inside the instance.
 2. **Install Dependencies on EC2 (Python 3.12):**
    ```bash
    sudo dnf update -y && sudo dnf install -y python3.12 python3.12-pip git   # Amazon Linux 2023
@@ -319,26 +327,47 @@ sudo journalctl -u cloudvault -f
 
 ---
 
-## Secure SSH Tunnel Instructions
+## Ngrok HTTPS Tunnel & Basic Authentication
 
-Because Gunicorn on EC2 listens strictly on `127.0.0.1:5000` with no public HTTP ports open and no application-level login, access the dashboard securely by forwarding your local port `8080` to EC2 port `5000` over an encrypted SSH tunnel:
+To provide a secure, HTTPS-encrypted interview demo URL without opening EC2 firewall ports (`80`/`443`/`5000`) or storing TLS certificates on the instance, CloudVault is exposed through an **Ngrok HTTPS tunnel** with **HTTP Basic Authentication** enforced at the Ngrok edge.
 
-### Windows PowerShell / Linux / macOS
+- **Live Demo URL:** https://stencil-undivided-mullets.ngrok-free.dev/
+
+### Ngrok Setup on EC2
+
+1. Configure your Ngrok authtoken (stored locally on the EC2 user profile—never committed to Git):
+   ```bash
+   ngrok config add-authtoken <NGROK_AUTHTOKEN>
+   ```
+2. Start the HTTPS tunnel forwarding to Gunicorn (`127.0.0.1:5000`) with Basic Authentication and `localhost` host-header rewriting (matching Flask `TRUSTED_HOSTS=["127.0.0.1", "localhost"]`):
+   ```bash
+   ngrok http 127.0.0.1:5000 --host-header=localhost --basic-auth="<DEMO_USERNAME>:<DEMO_PASSWORD>"
+   ```
+3. Visit **https://stencil-undivided-mullets.ngrok-free.dev/**, enter the demo Basic Auth credentials, and confirm the top-bar badge displays **AWS S3**.
+
+---
+
+## Optional Private Access via SSH Tunnel
+
+For private administrative access without Ngrok, forward local port `8080` to EC2 port `5000` over SSH:
 
 ```bash
 ssh -i "<PATH_TO_PRIVATE_KEY.pem>" -N -L 8080:127.0.0.1:5000 <ec2-user>@<EC2_PUBLIC_IP>
 ```
 
-Keep that terminal session open, then open your local browser to:
+Then open **http://127.0.0.1:8080** in your browser. Press `Ctrl+C` in the SSH terminal to close the tunnel.
 
-```text
-http://127.0.0.1:8080
-```
+---
 
-- Local port `8080` on your computer forwards over SSH directly to `127.0.0.1:5000` (Gunicorn) on the EC2 instance.
-- `TRUSTED_HOSTS=["127.0.0.1", "localhost"]` in [app.py](app.py) allows `127.0.0.1:8080` seamlessly.
-- Verify the top-bar badge reads **AWS S3**.
-- Press `Ctrl+C` in the SSH terminal when finished to close the tunnel.
+## Password-Protected Demo Limitations
+
+While the live demo is protected by HTTPS and HTTP Basic Authentication at the Ngrok edge, it intentionally retains several demo-scope limitations:
+
+1. **Shared Basic Auth Credential (No Per-User Accounts):** Authentication is enforced via a single shared Ngrok Basic Auth username/password rather than individual user accounts, sign-up flows, or role-based access control inside Flask.
+2. **Single Shared S3 Namespace:** All authenticated visitors access the same `notes/` prefix in the S3 bucket—anyone with the Basic Auth credentials can view, upload, download, and delete files.
+3. **Ephemeral Tunnel Availability:** The live URL (`https://stencil-undivided-mullets.ngrok-free.dev/`) is reachable only while the Ngrok agent process is active on the EC2 instance (and free-tier Ngrok tunnels may display an initial browser interstitial notice).
+4. **In-Memory CSRF Token:** [app.py](app.py) generates `token = secrets.token_hex(32)` in process memory; restarting `cloudvault.service` rotates the token and requires refreshing open browser tabs.
+5. **Extension-Only Validation & 5 MiB Limit:** Uploads enforce extension allowlisting (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`), `secure_filename()`, and a `5 MiB` cap, without deep MIME inspection or malware scanning.
 
 ---
 
