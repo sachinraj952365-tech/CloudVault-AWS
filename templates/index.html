@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudVault | Smart Academic Cloud Storage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var saved = JSON.parse(localStorage.getItem("cloudvault_prefs_v1") || "{}");
+        var theme = saved.theme || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  {% set stats = namespace(pdf_count=0, pdf_bytes=0, img_count=0, img_bytes=0, depts=[]) %}
+  {% for key, d, s, name, size in rows %}
+    {% set lname = name.lower() %}
+    {% if lname.endswith('.pdf') %}
+      {% set stats.pdf_count = stats.pdf_count + 1 %}
+      {% set stats.pdf_bytes = stats.pdf_bytes + size %}
+    {% elif lname.endswith('.png') or lname.endswith('.jpg') or lname.endswith('.jpeg') %}
+      {% set stats.img_count = stats.img_count + 1 %}
+      {% set stats.img_bytes = stats.img_bytes + size %}
+    {% endif %}
+    {% if d not in stats.depts %}
+      {% set _ = stats.depts.append(d) %}
+    {% endif %}
+  {% endfor %}
+
+  <div class="app-shell">
+    <!-- Sidebar Backdrop (Mobile) -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Sidebar Navigation -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-header">
+        <a href="/" class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-name">CloudVault</h1>
+            <p class="brand-subtitle">Smart Academic Cloud Storage</p>
+          </div>
+        </a>
+        <button id="sidebarClose" type="button" class="sidebar-close" aria-label="Close navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <nav aria-label="Workspace views">
+          <div class="nav-label">Workspace</div>
+          <ul class="nav-list">
+            <li>
+              <button type="button" class="nav-btn js-nav-view is-active" data-view="dashboard">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
+                </svg>
+                <span>Dashboard</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-btn js-nav-view" data-view="files">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span>My Files</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-btn js-nav-view" data-view="upload">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <span>Upload Files</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-btn js-nav-view" data-view="settings">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+                <span>Settings</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+
+        <nav aria-label="Department filters">
+          <div class="nav-label">Department Filters</div>
+          <ul class="nav-list">
+            <li>
+              <button type="button" class="nav-btn dept-btn js-dept-filter is-active" data-dept="ALL">
+                <span class="dept-btn-left">
+                  <span class="dept-dot" aria-hidden="true"></span>
+                  <span>All Departments</span>
+                </span>
+                <span id="deptCountAll" class="dept-count">{{ rows|length }}</span>
+              </button>
+            </li>
+            {% for d in departments %}
+            <li>
+              <button type="button" class="nav-btn dept-btn js-dept-filter" data-dept="{{ d }}">
+                <span class="dept-btn-left">
+                  <span class="dept-dot" aria-hidden="true"></span>
+                  <span>{{ d }}</span>
+                </span>
+                <span class="dept-count">{{ rows|selectattr('1', 'equalto', d)|list|length }}</span>
+              </button>
+            </li>
+            {% endfor %}
+          </ul>
+        </nav>
+      </div>
+
+      <!-- Storage Information Widget -->
+      <div class="storage-widget" aria-label="Storage summary">
+        <div class="storage-widget-head">
+          <span>Storage Usage</span>
+          <span>{{ mode }}</span>
+        </div>
+        <div class="storage-bar" role="presentation">
+          <div id="segPdf" class="storage-seg-pdf" style="width: 0%"></div>
+          <div id="segImg" class="storage-seg-img" style="width: 0%"></div>
+          <div id="segTxt" class="storage-seg-txt" style="width: 0%"></div>
+        </div>
+        <div class="storage-meta">
+          <span id="sidebarStorageUsed">{{ total }} bytes used</span>
+          <span id="sidebarStorageFiles">{{ rows|length }} files</span>
+        </div>
+        <div class="storage-legend">
+          <span class="legend-item"><span class="legend-dot" style="background:#ef4444"></span>PDF</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#38bdf8"></span>Images</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#ff9900"></span>Text</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggle" type="button" class="menu-toggle" aria-label="Open navigation menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div class="page-title-wrap">
+            <h2 id="topbarTitle">Academic Storage Dashboard</h2>
+            <p id="topbarSubtitle">Overview, quick upload, and organized study materials</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="mode-badge {% if mode == 'AWS S3' %}is-s3{% endif %}" title="Active storage backend">
+            <span class="mode-dot" aria-hidden="true"></span>
+            <span class="mode-label-prefix">Storage:</span>
+            <b>{{ mode }}</b>
+          </div>
+
+          <button id="themeToggleBtn" type="button" class="icon-btn" aria-label="Toggle light or dark mode">
+            <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+            <svg id="iconSun" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+            </svg>
+            <span id="themeBtnLabel">Dark Mode</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Dashboard KPIs -->
+        <section id="sectionDashboard" class="view-section" aria-label="Dashboard statistics">
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div>
+                <p class="kpi-label">Total Files</p>
+                <p id="kpiTotalFiles" class="kpi-value">{{ rows|length }}</p>
+                <p id="kpiTotalDepts" class="kpi-sub">Across {{ stats.depts|length }} departments</p>
+              </div>
+              <div class="kpi-icon navy" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>
+                </svg>
+              </div>
+            </article>
+
+            <article class="kpi-card">
+              <div>
+                <p class="kpi-label">Total Storage Used</p>
+                <p id="kpiTotalStorage" class="kpi-value">{{ total }} B</p>
+                <p id="kpiTotalBytesSub" class="kpi-sub">{{ total }} bytes total</p>
+              </div>
+              <div class="kpi-icon orange" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+                </svg>
+              </div>
+            </article>
+
+            <article class="kpi-card">
+              <div>
+                <p class="kpi-label">PDF Files</p>
+                <p id="kpiPdfCount" class="kpi-value">{{ stats.pdf_count }}</p>
+                <p id="kpiPdfSize" class="kpi-sub">{{ stats.pdf_bytes }} B in PDFs</p>
+              </div>
+              <div class="kpi-icon pdf" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+              </div>
+            </article>
+
+            <article class="kpi-card">
+              <div>
+                <p class="kpi-label">Image Files</p>
+                <p id="kpiImgCount" class="kpi-value">{{ stats.img_count }}</p>
+                <p id="kpiImgSize" class="kpi-sub">{{ stats.img_bytes }} B in images</p>
+              </div>
+              <div class="kpi-icon img" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+                </svg>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Upload Files Section -->
+        <section id="sectionUpload" class="panel view-section" aria-labelledby="uploadHeading">
+          <div class="panel-header">
+            <div>
+              <h3 id="uploadHeading" class="panel-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                Upload Study Notes
+              </h3>
+              <p class="panel-subtitle">Accepted formats: TXT, PDF, PNG, JPG/JPEG · Max 5 MB per upload</p>
+            </div>
+          </div>
+
+          <div class="panel-body">
+            <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data">
+              <input type="hidden" name="token" value="{{ token }}">
+
+              <div class="upload-layout">
+                <div>
+                  <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drag and drop a file here or press Enter to browse">
+                    <div class="dropzone-icon" aria-hidden="true">
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                      </svg>
+                    </div>
+                    <p class="dropzone-title">Drag &amp; drop your notes here</p>
+                    <p class="dropzone-hint">or select a file from your computer (TXT, PDF, PNG, JPG · up to 5 MB)</p>
+                    <button id="browseBtn" type="button" class="btn btn-secondary btn-sm">Browse File</button>
+                    <input id="fileInput" class="sr-only" type="file" name="file" accept=".txt,.pdf,.png,.jpg,.jpeg" required aria-label="Choose notes file">
+                  </div>
+                </div>
+
+                <div class="upload-controls">
+                  <div class="field-row">
+                    <div class="field">
+                      <label for="uploadDept">Department</label>
+                      <select id="uploadDept" class="control" name="department">
+                        {% for d in departments %}
+                        <option value="{{ d }}">{{ d }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="uploadSem">Semester</label>
+                      <select id="uploadSem" class="control" name="semester">
+                        {% for i in range(1, 9) %}
+                        <option value="{{ i }}">Sem {{ i }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                  </div>
+
+                  <!-- Selected File Preview -->
+                  <div id="filePreview" class="file-preview" hidden>
+                    <div id="previewThumb" class="preview-thumb" aria-hidden="true"></div>
+                    <div class="preview-meta">
+                      <p id="previewName" class="preview-name"></p>
+                      <p id="previewSize" class="preview-size"></p>
+                    </div>
+                    <button id="clearFileBtn" type="button" class="btn btn-secondary btn-sm" aria-label="Remove selected file">Clear</button>
+                  </div>
+
+                  <!-- Validation Error Message -->
+                  <div id="validationMsg" class="validation-msg" role="alert" hidden></div>
+
+                  <!-- Real Upload Progress -->
+                  <div id="uploadProgressWrap" class="progress-wrap" hidden>
+                    <div class="progress-head">
+                      <span>Uploading to {{ mode }}…</span>
+                      <span id="uploadProgressPct">0%</span>
+                    </div>
+                    <div class="progress-track">
+                      <div id="uploadProgressFill" class="progress-fill"></div>
+                    </div>
+                  </div>
+
+                  <button id="uploadSubmitBtn" type="submit" class="btn btn-primary">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    Upload to CloudVault
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- File Management Section -->
+        <section id="sectionFiles" class="panel view-section" aria-labelledby="filesHeading">
+          <div class="panel-header">
+            <div>
+              <h3 id="filesHeading" class="panel-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                Stored Academic Files
+              </h3>
+              <p class="panel-subtitle">Organized automatically by Department, Semester, and unique UUID key</p>
+            </div>
+          </div>
+
+          <div class="panel-body">
+            <div class="toolbar">
+              <form id="searchForm" class="search-form" action="/" method="get">
+                <div class="search-input-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  </svg>
+                  <input id="searchInput" class="control" name="q" value="{{ q }}" placeholder="Search filename, IT, or Sem5…" aria-label="Search files">
+                </div>
+                <button type="submit" class="btn btn-navy">Search</button>
+                <a href="/" class="btn btn-secondary">Reset</a>
+              </form>
+
+              <div class="toolbar-filters">
+                <select id="filterDept" class="control" aria-label="Filter by department">
+                  <option value="ALL">All Depts</option>
+                  {% for d in departments %}
+                  <option value="{{ d }}">{{ d }}</option>
+                  {% endfor %}
+                </select>
+
+                <select id="filterSem" class="control" aria-label="Filter by semester">
+                  <option value="ALL">All Semesters</option>
+                  {% for i in range(1, 9) %}
+                  <option value="Sem{{ i }}">Sem {{ i }}</option>
+                  {% endfor %}
+                </select>
+
+                <select id="sortSelect" class="control" aria-label="Sort files">
+                  <option value="dept-asc">Sort: Dept &amp; Sem</option>
+                  <option value="name-asc">Name (A–Z)</option>
+                  <option value="name-desc">Name (Z–A)</option>
+                  <option value="size-desc">Size (Largest)</option>
+                  <option value="size-asc">Size (Smallest)</option>
+                  <option value="sem-asc">Semester (1–8)</option>
+                </select>
+
+                <div class="view-toggle" role="group" aria-label="Layout view toggle">
+                  <button id="btnViewTable" type="button" class="is-active" title="Table view" aria-label="Table view">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                    </svg>
+                  </button>
+                  <button id="btnViewGrid" type="button" title="Grid view" aria-label="Grid view">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="results-bar">
+              <span id="visibleSummary">{{ rows|length }} files shown · {{ total }} bytes</span>
+              <span id="activeFilterPill" class="active-filter-pill" {% if not q %}hidden{% endif %}>
+                {% if q %}Server query: "{{ q }}"{% endif %}
+              </span>
+            </div>
+
+            <!-- Table View -->
+            <div id="tableWrap" class="table-wrap" {% if rows|length == 0 %}hidden{% endif %}>
+              <table class="file-table">
+                <thead>
+                  <tr>
+                    <th>Filename</th>
+                    <th>Department</th>
+                    <th>Semester</th>
+                    <th>Size</th>
+                    <th style="text-align:right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="tableBody">
+                  {% for key, d, s, name, size in rows %}
+                  {% set lname = name.lower() %}
+                  {% set ftype = 'pdf' if lname.endswith('.pdf') else ('img' if lname.endswith(('.png', '.jpg', '.jpeg')) else 'txt') %}
+                  {% set fext = '.' + lname.rsplit('.', 1)[-1] if '.' in lname else '' %}
+                  <tr data-key="{{ key }}" data-dept="{{ d }}" data-sem="{{ s }}" data-name="{{ name }}" data-size="{{ size }}" data-ext="{{ fext }}">
+                    <td>
+                      <div class="file-cell">
+                        <span class="file-type-badge {{ ftype }}" aria-hidden="true">
+                          {% if ftype == 'pdf' %}
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                          {% elif ftype == 'img' %}
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                          {% else %}
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/></svg>
+                          {% endif %}
+                        </span>
+                        <div>
+                          <span class="file-name">{{ name }}</span>
+                          <span class="file-ext">{{ d }} / {{ s }} · {{ fext[1:] if fext else 'file' }}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td><span class="badge badge-dept">{{ d }}</span></td>
+                    <td><span class="badge badge-sem">{{ s }}</span></td>
+                    <td><span class="js-format-size" data-bytes="{{ size }}" title="{{ size }} bytes">{{ size }} bytes</span></td>
+                    <td>
+                      <div class="row-actions">
+                        <a href="{{ url_for('download', key=key) }}" class="btn btn-secondary btn-sm">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                          </svg>
+                          Download
+                        </a>
+                        <form class="inline-form js-delete-form" method="post" action="{{ url_for('delete', key=key) }}" data-filename="{{ name }}" data-dept="{{ d }}" data-sem="{{ s }}">
+                          <input type="hidden" name="token" value="{{ token }}">
+                          <button type="submit" class="btn btn-danger-ghost btn-sm">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                              <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                            </svg>
+                            Delete
+                          </button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Grid View -->
+            <div id="gridContainer" class="file-grid" hidden>
+              {% for key, d, s, name, size in rows %}
+              {% set lname = name.lower() %}
+              {% set ftype = 'pdf' if lname.endswith('.pdf') else ('img' if lname.endswith(('.png', '.jpg', '.jpeg')) else 'txt') %}
+              {% set fext = '.' + lname.rsplit('.', 1)[-1] if '.' in lname else '' %}
+              <article class="file-card" data-key="{{ key }}" data-dept="{{ d }}" data-sem="{{ s }}" data-name="{{ name }}" data-size="{{ size }}" data-ext="{{ fext }}">
+                <div class="file-card-top">
+                  <span class="file-type-badge {{ ftype }}" aria-hidden="true">
+                    {% if ftype == 'pdf' %}
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    {% elif ftype == 'img' %}
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    {% else %}
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    {% endif %}
+                  </span>
+                  <span class="js-format-size badge" data-bytes="{{ size }}" title="{{ size }} bytes">{{ size }} bytes</span>
+                </div>
+                <div>
+                  <h4 class="file-card-name">{{ name }}</h4>
+                  <div class="file-card-meta">
+                    <span class="badge badge-dept">{{ d }}</span>
+                    <span class="badge badge-sem">{{ s }}</span>
+                  </div>
+                </div>
+                <div class="file-card-actions">
+                  <a href="{{ url_for('download', key=key) }}" class="btn btn-secondary btn-sm">Download</a>
+                  <form class="inline-form js-delete-form" method="post" action="{{ url_for('delete', key=key) }}" data-filename="{{ name }}" data-dept="{{ d }}" data-sem="{{ s }}">
+                    <input type="hidden" name="token" value="{{ token }}">
+                    <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
+                  </form>
+                </div>
+              </article>
+              {% endfor %}
+            </div>
+
+            <!-- Professional Empty State -->
+            <div id="emptyState" class="empty-state" {% if rows|length > 0 %}hidden{% endif %}>
+              <div class="empty-icon" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                  <line x1="9" y1="14" x2="15" y2="14"/>
+                </svg>
+              </div>
+              <h4>No notes found.</h4>
+              <p>Upload a new study document or reset your search and department filters.</p>
+              <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+                <button id="emptyUploadBtn" type="button" class="btn btn-primary btn-sm">Upload a File</button>
+                <button id="emptyResetBtn" type="button" class="btn btn-secondary btn-sm">Reset Filters</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Settings Section -->
+        <section id="sectionSettings" class="panel view-section" hidden aria-labelledby="settingsHeading">
+          <div class="panel-header">
+            <div>
+              <h3 id="settingsHeading" class="panel-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+                Workspace Settings
+              </h3>
+              <p class="panel-subtitle">Preferences are saved locally in your browser</p>
+            </div>
+          </div>
+
+          <div class="panel-body">
+            <div class="settings-grid">
+              <div class="setting-card">
+                <h4>Interface Preferences</h4>
+                <div class="setting-row">
+                  <span>Color Theme</span>
+                  <select id="settingTheme" class="control" style="width:auto" aria-label="Color theme">
+                    <option value="light">Light Mode</option>
+                    <option value="dark">Dark Mode</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <span>Default File Layout</span>
+                  <select id="settingViewMode" class="control" style="width:auto" aria-label="Default file layout">
+                    <option value="table">Table View</option>
+                    <option value="grid">Grid View</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <span>Default Sort Order</span>
+                  <select id="settingDefaultSort" class="control" style="width:auto" aria-label="Default sort order">
+                    <option value="dept-asc">Dept &amp; Sem</option>
+                    <option value="name-asc">Name (A–Z)</option>
+                    <option value="name-desc">Name (Z–A)</option>
+                    <option value="size-desc">Size (Largest)</option>
+                    <option value="size-asc">Size (Smallest)</option>
+                    <option value="sem-asc">Semester (1–8)</option>
+                  </select>
+                </div>
+                <div>
+                  <button id="resetPrefsBtn" type="button" class="btn btn-secondary btn-sm">Reset Preferences</button>
+                </div>
+              </div>
+
+              <div class="setting-card">
+                <h4>Active Storage &amp; Security Configuration</h4>
+                <ul class="sys-list">
+                  <li><span>Storage Backend</span><strong>{{ mode }}</strong></li>
+                  <li><span>Max Upload Size</span><strong>5 MiB</strong></li>
+                  <li><span>Allowed Extensions</span><strong>.txt, .pdf, .png, .jpg, .jpeg</strong></li>
+                  <li><span>Duplicate Handling</span><strong>UUID4 Key Prefix</strong></li>
+                  <li><span>CSRF Protection</span><strong>Active (Session Token)</strong></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="deleteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-warn-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+        </div>
+        <div>
+          <h4 id="deleteModalTitle" class="modal-title">Delete File Permanently?</h4>
+          <p class="modal-desc">This removes the file from {{ mode }} storage and cannot be undone.</p>
+        </div>
+      </div>
+      <div id="modalFileName" class="modal-file-pill"></div>
+      <div class="modal-actions">
+        <button id="modalCancelBtn" type="button" class="btn btn-secondary">Cancel</button>
+        <button id="modalConfirmBtn" type="button" class="btn btn-danger">Delete File</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Region -->
+  <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

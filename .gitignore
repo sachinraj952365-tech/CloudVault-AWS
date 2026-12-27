@@ -1,0 +1,13 @@
+uploads/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env*
+.aws/
+*.pem
+*.csv
+*.log
+.DS_Store
+Thumbs.db
