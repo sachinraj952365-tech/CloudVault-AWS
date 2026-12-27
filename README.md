@@ -1,114 +1,380 @@
 # CloudVault — Smart Academic Cloud Storage
 
-CloudVault is a Flask-based academic file storage dashboard that organizes study notes by **Department** (`IT`, `CSE`, `ECE`, `EE`, `ME`, `CE`, `Other`) and **Semester** (`Sem1`–`Sem8`). It runs seamlessly in **Local Disk** mode for offline development and switches automatically to **AWS S3** mode when configured, using Boto3 with AWS Common Runtime (`boto3[crt]`) support.
+CloudVault is a Python/Flask academic file storage dashboard designed to organize student study notes by **Department** (`IT`, `CSE`, `ECE`, `EE`, `ME`, `CE`, `Other`) and **Semester** (`Sem1`–`Sem8`). It supports dual storage backends—**Local Disk** for offline development and **Amazon S3** (via `boto3[crt]`) for durable cloud object storage—through a clean, zero-configuration storage abstraction layer.
 
-> Independent student learning project. Never commit AWS credentials, `.env` files, or private uploaded content.
+> **Deployment & Access Notice:** CloudVault is designed as a single-user academic storage system **privately hosted on Amazon EC2 (`127.0.0.1:5000`) and accessed exclusively through an SSH tunnel at `http://127.0.0.1:8080`** (local port `8080` → EC2 port `5000`). It **does not currently include user authentication or public internet access**, and should not be exposed directly to the public internet.
+
+---
+
+## Table of Contents
+
+- [Project Overview](#project-overview)
+- [Problem Statement](#problem-statement)
+- [Features](#features)
+- [Technology Stack](#technology-stack)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Core Workflows (Upload / Download / Delete)](#core-workflows-upload--download--delete)
+- [Local Setup](#local-setup)
+- [AWS S3 Integration](#aws-s3-integration)
+- [IAM Least-Privilege Role](#iam-least-privilege-role)
+- [EC2 Deployment](#ec2-deployment)
+- [Gunicorn Configuration (1 Worker, gthread, 4 Threads)](#gunicorn-configuration-1-worker-gthread-4-threads)
+- [systemd Service Setup](#systemd-service-setup)
+- [Secure SSH Tunnel Instructions](#secure-ssh-tunnel-instructions)
+- [Testing Results](#testing-results)
+- [Future Improvements](#future-improvements)
+
+---
+
+## Project Overview
+
+CloudVault provides a modern SaaS-style web interface backed by a minimal, auditable Flask server (`app.py`) and storage module (`storage.py`). Every uploaded note is validated, sanitized, tagged with a 32-character hexadecimal UUID4 prefix, and stored under a deterministic hierarchy:
+
+```text
+notes/<Department>/Sem<1-8>/<32-hex-UUID>_<sanitized_filename>
+```
+
+When `S3_BUCKET` is unset, CloudVault persists objects under a local `uploads/` directory. When `S3_BUCKET` and `AWS_REGION` are configured, CloudVault transparently switches to Amazon S3 using regional SigV4 endpoints and generates short-lived (60-second) presigned download URLs.
+
+---
+
+## Problem Statement
+
+Students frequently share and archive lecture notes, lab manuals, and reference PDFs across ad-hoc chat threads and unmanaged folders, resulting in:
+
+- **Disorganized storage** without consistent department or semester categorization.
+- **Filename collisions** where common names like `notes.pdf` or `assignment1.txt` overwrite earlier files.
+- **Unsafe or overly complex sharing** when cloud buckets are accidentally made public or static AWS keys are embedded in application code.
+
+CloudVault addresses these issues with structured `notes/<Dept>/Sem<N>/` key prefixes, collision-proof UUID naming, private S3 storage with temporary presigned URLs, and IAM role-based authentication.
 
 ---
 
 ## Features
 
-- **Dual Storage Modes:** Automatically switches between local disk (`uploads/`) and Amazon S3 (`S3_BUCKET`) with a live status badge in the top bar.
-- **Department & Semester Organization:** Stores every file under a structured key format: `notes/<Department>/Sem<1-8>/<32-hex-UUID>_<filename>`.
-- **Duplicate-Safe Uploads:** Prepends a `uuid4().hex` prefix to each uploaded object so identically named files never overwrite one another while preserving original display and download filenames.
+- **Dual Storage Backends:** Automatic switching between **Local Disk** (`uploads/`) and **AWS S3** (`S3_BUCKET`) with a live status indicator badge in the top bar.
+- **Academic Organization:** Organizes uploads across 7 departments (`IT`, `CSE`, `ECE`, `EE`, `ME`, `CE`, `Other`) and 8 semesters (`Sem1`–`Sem8`).
+- **Duplicate-Safe Naming:** Prepends `uuid4().hex` + `_` to every file key so duplicate filenames never overwrite existing files while displaying and downloading the clean original filename (`filename[33:]`).
 - **Modern SaaS Dashboard UI:**
-  - Deep navy, crisp white, and AWS-inspired orange palette with **Light & Dark Mode** persistence.
-  - Dynamic KPI cards (**Total Files**, **Total Storage Used**, **PDF Files**, **Image Files**) and a sidebar storage breakdown widget calculated from actual stored objects.
-  - Drag-and-drop upload zone, browse picker, selected file & image thumbnail preview, real `XMLHttpRequest` upload progress bar, and inline validation.
-  - Search bar (`/?q=...` + live filtering), Department & Semester filters, multi-field sorting, **Table / Grid** layout toggle, accessible delete confirmation modal, and toast notifications.
-- **Secure S3 Downloads:** Generates regional SigV4 S3 presigned `GetObject` URLs valid for **60 seconds** with `Content-Disposition: attachment`.
-- **Built-in Protections:** Session CSRF token on all `POST` endpoints, `werkzeug.utils.secure_filename`, extension allowlist (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`), strict regex key validation, and a `5 MiB` maximum request size.
+  - Deep navy, crisp white, and AWS-inspired orange palette with **Light & Dark Mode** (`localStorage` persistence).
+  - Dynamically calculated KPI cards (**Total Files**, **Total Storage Used**, **PDF Files**, **Image Files**) and a sidebar storage breakdown widget.
+  - Drag-and-drop upload dropzone, file browser, image thumbnail/file preview, real `XMLHttpRequest` upload progress bar, and inline validation alerts.
+  - Search bar (`/?q=...` backend query + live client-side filtering), Department & Semester filters, 6-option sorting, **Table / Grid** view toggle, accessible delete confirmation modal, and toast notifications.
+- **Security & Input Guards:**
+  - Process-level CSRF token validation on all `POST` routes (`secrets.token_hex(32)`).
+  - `TRUSTED_HOSTS` locked to `["127.0.0.1", "localhost"]`.
+  - `MAX_CONTENT_LENGTH` capped at `5 MiB`.
+  - Filename sanitization (`werkzeug.utils.secure_filename`), extension allowlist (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`), and strict regex key validation (`storage.check()`).
 
 ---
 
 ## Technology Stack
 
-| Layer | Technology |
-|---|---|
-| **Backend** | Python 3.11–3.13, Flask `>=3.1,<4` |
-| **Cloud SDK** | `boto3[crt]>=1.35,<2` (with `botocore[crt]` / `awscrt`) |
-| **Frontend** | HTML5, Jinja2, CSS3 (`static/style.css`), Vanilla JS (`static/script.js`) |
-| **Testing** | Flask `test_client()` (`test_demo.py`) |
+| Component | Technology | Purpose |
+|---|---|---|
+| **Web Framework** | Python 3.12 (EC2) / 3.11–3.13, Flask (`>=3.1,<4`) | HTTP routing, Jinja2 rendering, CSRF & request guards |
+| **Cloud SDK** | `boto3[crt]>=1.35,<2` (`awscrt`) | S3 object upload/list/delete, presigned URLs, AWS CRT auth support |
+| **WSGI Server** | Gunicorn (1 worker, `gthread`, 4 threads) | Production-ready concurrent serving on EC2 `127.0.0.1:5000` |
+| **Process Manager** | `systemd` | Automatic startup on boot, restart-on-failure, environment injection on EC2 |
+| **Frontend** | HTML5, Jinja2, CSS3, Vanilla JS | Responsive dashboard without heavy frontend frameworks |
+| **Cloud Services** | Amazon S3, AWS IAM, Amazon EC2 | Private object storage, least-privilege role, private compute host |
+| **Access Transport** | OpenSSH Local Port Forwarding | Encrypted localhost tunnel without exposing public HTTP ports |
 
 ---
 
 ## Architecture
 
-```text
-Browser UI (templates/index.html + static/style.css + static/script.js)
-        │
-        ▼
-Flask App (app.py)
-  ├─ GET  /               → List & search files, render dashboard + CSRF token
-  ├─ POST /upload         → Validate CSRF, extension, size (≤5 MiB), sanitize filename
-  ├─ GET  /download/<key> → Stream local file OR 302 redirect to 60s S3 presigned URL
-  └─ POST /delete/<key>   → Validate CSRF & key format, delete from disk or S3
-        │
-        ▼
-Storage Layer (storage.py)
-  ├─ S3_BUCKET unset → Local disk under uploads/notes/<Dept>/Sem<1-8>/<uuid>_<name>
-  └─ S3_BUCKET set   → Regional AWS S3 client (https://s3.<region>.amazonaws.com, SigV4)
+```mermaid
+flowchart LR
+    User["User Browser (http://127.0.0.1:8080)"]
+    Tunnel["SSH Tunnel (-L 8080:127.0.0.1:5000)"]
+
+    subgraph EC2["Private Amazon EC2 Instance (Python 3.12, No Public HTTP)"]
+        Systemd["systemd Service (cloudvault.service, Auto-Start)"]
+        Gunicorn["Gunicorn WSGI (1 Worker, gthread, 4 Threads, 127.0.0.1:5000)"]
+        Flask["Flask App (app.py: CSRF, 5 MiB Limit, Trusted Hosts)"]
+        Storage["Storage Layer (storage.py: Key Validation & Mode Switch)"]
+        IMDS["EC2 IAM Instance Profile (IMDSv2 Temporary STS Creds)"]
+        LocalDisk["Local Disk (uploads/)"]
+    end
+
+    S3["Private Amazon S3 Bucket (SSE-S3, Block Public Access)"]
+
+    User -->|"Localhost Request"| Tunnel
+    Tunnel -->|"Encrypted SSH (Port 22)"| Gunicorn
+    Systemd -.->|"Manages Lifecycle"| Gunicorn
+    Gunicorn --> Flask
+    Flask --> Storage
+    Storage -->|"S3_BUCKET unset"| LocalDisk
+    Storage -->|"S3_BUCKET set (SigV4)"| S3
+    IMDS -.->|"Short-lived IAM Role Creds"| Storage
+    S3 -.->|"60s Presigned GetObject URL"| User
 ```
 
 ---
 
-## Setup Instructions (Windows PowerShell)
+## Project Structure
 
-### 1. Local Storage Mode (No AWS Required)
+```text
+CloudVault/
+├── app.py                 # Flask routes, CSRF protection, TRUSTED_HOSTS, 5 MiB limit, extension validation
+├── storage.py             # Dual-mode storage engine (Local disk or regional SigV4 AWS S3)
+├── iam-policy.json        # Least-privilege IAM policy template scoped to notes/ prefix
+├── requirements.txt       # Python dependencies (Flask, boto3[crt])
+├── test_demo.py           # Automated local test suite using Flask test_client() and TemporaryDirectory
+├── .gitignore             # Excludes uploads/, .venv/, __pycache__/, .env*, .aws/, *.pem
+├── README.md              # Project documentation
+├── templates/
+│   └── index.html         # Jinja2 SaaS dashboard template
+└── static/
+    ├── style.css          # Responsive light/dark theme styles (Navy, White, AWS Orange)
+    └── script.js          # Drag-and-drop XHR upload progress, filters, sorting, modal, toasts
+```
+
+---
+
+## Core Workflows (Upload / Download / Delete)
+
+### 1. Upload Workflow (`POST /upload`)
+1. Client selects or drags a file (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`) and picks a **Department** and **Semester**.
+2. JavaScript validates extension and size (`<= 5 MiB`) client-side and posts `FormData` (including CSRF `token`) via `XMLHttpRequest` to track real upload progress.
+3. Flask `before_request` validates the CSRF `token` (`403` on mismatch) and `MAX_CONTENT_LENGTH` (`5 MiB`).
+4. `app.py` sanitizes the filename with `secure_filename()` and verifies the allowed extension (`400` otherwise).
+5. `storage.upload()` builds `notes/<dept>/Sem<sem>/<uuid4().hex>_<name>`, validates it against `storage.pattern` (`ValueError` → `400`), and writes either to `uploads/` (Local mode) or `s3.upload_fileobj()` (S3 mode).
+6. Flask redirects (`302`) to `/`, refreshing the file list and KPI statistics.
+
+### 2. Download Workflow (`GET /download/<path:key>`)
+1. `storage.download(key)` validates `key` against `storage.pattern` (`400` on invalid path/key).
+2. **Local Disk mode:** Flask streams the file directly using `send_file(..., as_attachment=True, download_name=target.name[33:])`, stripping the 33-character `<32-hex-uuid>_` prefix.
+3. **AWS S3 mode:** `storage.py` generates a **60-second SigV4 presigned `get_object` URL** on the regional S3 endpoint (`https://s3.<region>.amazonaws.com`) with `ResponseContentDisposition` set to `attachment; filename="<original_name>"`, and Flask responds with `302` redirect to S3.
+
+### 3. Delete Workflow (`POST /delete/<path:key>`)
+1. Clicking **Delete** opens an accessible confirmation modal displaying the filename, department, and semester.
+2. Confirming submits a `POST` request with the CSRF `token`.
+3. `app.py` verifies CSRF (`403` on mismatch) and `storage.delete(key)` validates `key` via `storage.check(key)`.
+4. Deletes the file from local disk (`Path.unlink()`) or S3 (`s3.delete_object()`), then redirects (`302`) to `/`.
+
+---
+
+## Local Setup
+
+Use Python `3.11`–`3.13` to run CloudVault locally without an AWS account.
+
+### Windows PowerShell
 
 ```powershell
 # 1. Create and activate virtual environment
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 2. Run automated local test suite (uses temporary directory, never calls AWS)
+# 2. Run automated local test suite (uses a temporary directory, never calls AWS)
 .\.venv\Scripts\python.exe test_demo.py
 
-# 3. Start the Flask application locally
+# 3. Start the Flask development server in Local disk mode
 .\.venv\Scripts\python.exe app.py
 ```
 
-Open **http://127.0.0.1:5000** in your browser. Verify the badge reads **Local disk**.
+### Linux / macOS
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python test_demo.py
+.venv/bin/python app.py
+```
+
+Visit **http://127.0.0.1:5000** and confirm the status pill shows **Local disk**.
 
 ---
 
-### 2. Optional AWS S3 Mode
+## AWS S3 Integration
 
-#### Prerequisites
-1. Create a private Amazon S3 general-purpose bucket with **Block all public access** enabled and default **SSE-S3** encryption.
-2. Configure least-privilege permissions using [iam-policy.json](iam-policy.json) (replace both `BUCKET_NAME` placeholders and attach it as an **identity/role policy**—do not paste it as a bucket policy).
+### 1. S3 Bucket Configuration
+Create a private Amazon S3 general-purpose bucket with:
+- **Block all public access:** Enabled (`ON`)
+- **Default encryption:** Server-side encryption with Amazon S3 managed keys (**SSE-S3**)
+- **Region:** Match your `AWS_REGION` (e.g., `<your-aws-region>`)
 
-#### Authenticate & Run
-Using AWS CLI v2 browser sign-in (`aws login`) or IAM Identity Center (`aws configure sso`) with a named profile (e.g., `cloudvault`):
+### 2. Regional SigV4 Client Behavior
+In [storage.py](storage.py), when `S3_BUCKET` is set, CloudVault reads `AWS_REGION` and configures Boto3 explicitly with:
+- `endpoint_url=f"https://s3.{region}.amazonaws.com"`
+- `config=Config(signature_version="s3v4")`
+
+Using the regional endpoint avoids legacy global-endpoint (`s3.amazonaws.com`) `AuthorizationQueryParametersError` mismatches on presigned URLs in non-`us-east-1` regions.
+
+### 3. Local Development Against S3 (Temporary STS Auth)
+Prefer short-lived credentials via `aws login` or IAM Identity Center (`aws configure sso`) rather than static IAM access keys in `~/.aws/credentials`:
 
 ```powershell
-# Authenticate (creates short-lived temporary STS credentials; no static keys on disk)
 aws login --profile cloudvault
-
-# Set environment variables for the current terminal session
 $env:AWS_PROFILE = "cloudvault"
-$env:AWS_REGION  = "ap-south-1"
+$env:AWS_REGION  = "<your-aws-region>"
 $env:S3_BUCKET   = "<your-s3-bucket-name>"
-
-# Start CloudVault in S3 mode
 .\.venv\Scripts\python.exe app.py
 ```
 
-Open **http://127.0.0.1:5000** and confirm the top-bar badge displays **AWS S3**. To return to local mode:
-
-```powershell
-Remove-Item Env:S3_BUCKET
-.\.venv\Scripts\python.exe app.py
-```
-
-*(Note: Files stored locally do not automatically migrate to S3, and vice versa.)*
+*(Note: Files stored in `uploads/` during Local mode do not migrate automatically to S3, and vice versa.)*
 
 ---
 
-## Security Notes & Current Limitations
+## IAM Least-Privilege Role
 
-- **Single-User Demo:** No user login, multi-tenant isolation, or role-based access control inside the web app. Designed for localhost demo use (`127.0.0.1`)—do not expose Flask's development server directly to the internet.
-- **Upload Validation:** Enforces filename sanitization (`secure_filename`), extension allowlist (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`), and a `5 MiB` `MAX_CONTENT_LENGTH` cap. No deep MIME-type inspection or malware scanning is included.
-- **In-Memory CSRF Token:** Generated per server process via `secrets.token_hex(32)` in `app.py` (refreshing the page after a server restart issues the current token).
-- **AWS Least Privilege:** Temporary STS sessions (`aws login` / SSO) avoid storing static IAM access keys in `~/.aws/credentials`, but ensure the assumed role uses a scoped policy like [iam-policy.json](iam-policy.json) rather than broad administrative roles before sharing or deploying.
-- **No Automated Cloud Cleanup:** Test objects created manually in S3 persist until deleted through the UI or AWS CLI.
+[iam-policy.json](iam-policy.json) defines the minimum permissions CloudVault needs:
+
+```json
+{
+ "Version":"2012-10-17",
+ "Statement":[
+  {"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::BUCKET_NAME","Condition":{"StringEquals":{"s3:prefix":"notes/"}}},
+  {"Effect":"Allow","Action":["s3:PutObject","s3:GetObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::BUCKET_NAME/notes/*"}
+ ]
+}
+```
+
+### How to Apply Safely
+1. Create an **IAM Policy** in AWS IAM using [iam-policy.json](iam-policy.json) and replace both `BUCKET_NAME` placeholders with `<your-s3-bucket-name>`.
+2. **For EC2 deployment:** Create an **IAM Role** with trusted entity **AWS service → EC2**, attach the scoped policy, and attach that role as the EC2 instance's **IAM Instance Profile**.
+   - Boto3 automatically fetches short-lived temporary credentials from EC2 Instance Metadata Service (IMDSv2)—no access keys, `.env` files, or `~/.aws` credentials are stored on the server.
+3. Do **not** paste `iam-policy.json` as an S3 bucket policy, and avoid using broad administrative roles (such as `AccountFullAccessRole`) in runtime environments.
+
+---
+
+## EC2 Deployment
+
+CloudVault is **privately hosted on EC2** (running **Python 3.12**) and is **not exposed to the public internet**:
+
+1. **Launch EC2 Instance:**
+   - AMI: Amazon Linux 2023 or Ubuntu LTS (with **Python 3.12**).
+   - IAM Instance Profile: Attach your least-privilege CloudVault EC2 role.
+   - Security Group Inbound Rules: Allow **TCP Port 22 (SSH) only from your trusted IP** (`My IP`). **Do not open ports 80, 443, 5000, or 8080 publicly.**
+2. **Install Dependencies on EC2 (Python 3.12):**
+   ```bash
+   sudo dnf update -y && sudo dnf install -y python3.12 python3.12-pip git   # Amazon Linux 2023
+   # (On Ubuntu: sudo apt update && sudo apt install -y python3.12 python3.12-venv python3-pip git)
+
+   git clone <your-github-repo-url> ~/CloudVault
+   cd ~/CloudVault
+   python3.12 -m venv .venv
+   .venv/bin/pip install --upgrade pip
+   .venv/bin/pip install -r requirements.txt gunicorn
+   ```
+3. **Smoke Test on EC2:**
+   ```bash
+   .venv/bin/python test_demo.py
+   ```
+
+---
+
+## Gunicorn Configuration (1 Worker, gthread, 4 Threads)
+
+Start CloudVault behind Gunicorn using the `gthread` worker class with `1` worker and `4` threads, bound strictly to EC2 localhost (`127.0.0.1:5000`):
+
+```bash
+.venv/bin/gunicorn --workers 1 --worker-class gthread --threads 4 --bind 127.0.0.1:5000 app:app
+```
+
+### Why `--workers 1 --worker-class gthread --threads 4`?
+- **Single-process CSRF consistency (`--workers 1`):** In [app.py](app.py), `token = secrets.token_hex(32)` is generated in memory when the process starts. Running multiple Gunicorn worker processes would give each process a different CSRF token, causing `403 Forbidden` errors when a `POST /upload` or `POST /delete` hits a different worker than the `GET /` render. Keeping 1 worker guarantees a single consistent token across all requests.
+- **Threaded concurrency (`--worker-class gthread --threads 4`):** Selecting the `gthread` worker class enables multithreaded request handling (4 concurrent threads) inside that single worker process, allowing Flask to handle simultaneous dashboard loads, S3 uploads, and presigned URL requests without blocking on network I/O.
+- **Private binding (`--bind 127.0.0.1:5000`):** Keeps Gunicorn unreachable from outside the EC2 instance and pairs with `TRUSTED_HOSTS=["127.0.0.1", "localhost"]`.
+
+---
+
+## systemd Service Setup
+
+Create `/etc/systemd/system/cloudvault.service` on the EC2 instance so CloudVault starts automatically on system boot (`systemd` automatic startup) and restarts automatically on failure:
+
+```ini
+[Unit]
+Description=CloudVault Smart Academic Cloud Storage (Gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+Group=ec2-user
+WorkingDirectory=/home/ec2-user/CloudVault
+Environment="AWS_REGION=<your-aws-region>"
+Environment="S3_BUCKET=<your-s3-bucket-name>"
+ExecStart=/home/ec2-user/CloudVault/.venv/bin/gunicorn --workers 1 --worker-class gthread --threads 4 --bind 127.0.0.1:5000 app:app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+*(Adjust `User`, `Group`, `WorkingDirectory`, and `ExecStart` paths if using `ubuntu` instead of `ec2-user`.)*
+
+Enable automatic startup on boot, start the service immediately, and verify:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now cloudvault
+sudo systemctl status cloudvault
+sudo journalctl -u cloudvault -f
+```
+
+---
+
+## Secure SSH Tunnel Instructions
+
+Because Gunicorn on EC2 listens strictly on `127.0.0.1:5000` with no public HTTP ports open and no application-level login, access the dashboard securely by forwarding your local port `8080` to EC2 port `5000` over an encrypted SSH tunnel:
+
+### Windows PowerShell / Linux / macOS
+
+```bash
+ssh -i "<PATH_TO_PRIVATE_KEY.pem>" -N -L 8080:127.0.0.1:5000 <ec2-user>@<EC2_PUBLIC_IP>
+```
+
+Keep that terminal session open, then open your local browser to:
+
+```text
+http://127.0.0.1:8080
+```
+
+- Local port `8080` on your computer forwards over SSH directly to `127.0.0.1:5000` (Gunicorn) on the EC2 instance.
+- `TRUSTED_HOSTS=["127.0.0.1", "localhost"]` in [app.py](app.py) allows `127.0.0.1:8080` seamlessly.
+- Verify the top-bar badge reads **AWS S3**.
+- Press `Ctrl+C` in the SSH terminal when finished to close the tunnel.
+
+---
+
+## Testing Results
+
+### Automated Local Test Suite (`test_demo.py`)
+- Executed `.\.venv\Scripts\python.exe test_demo.py` (isolated `tempfile.TemporaryDirectory`, `S3_BUCKET` unset):
+  - `GET /` → `HTTP 200`
+  - `POST /upload` without CSRF token → `HTTP 403`
+  - Duplicate filename uploads (`Cloud.txt` × 2 under `IT / Sem5`) → `HTTP 302`, 2 distinct entries stored
+  - Search filtering (`/?q=Sem5` matches, `/?q=Sem6` excludes)
+  - Download byte verification (`b"hello"`)
+  - `POST /delete/<key>` → `HTTP 302`, file count decremented to `1`
+  - **Result:** `Local demo passed` (exit code `0`)
+
+### End-to-End Local & Live AWS S3 Verification
+Verified against a running Flask instance in both **Local disk** mode (`10/10` live HTTP checks) and real **AWS S3** mode (while preserving existing user PDFs in S3):
+
+| Check | Mode | Observed Result |
+|---|---|---|
+| Home page & mode badge | Local & AWS S3 | `HTTP 200`; `Local disk` / `AWS S3` badge and static assets (`style.css`, `script.js`) served |
+| File upload & organization | Local & AWS S3 | `POST /upload` → `HTTP 302`; stored under `notes/<Dept>/Sem<N>/<uuid>_<name>` |
+| Duplicate filename handling | Local | Multiple uploads of identical filename preserved with unique 32-hex UUID prefixes |
+| Search & empty state | Local & AWS S3 | Query filtering (`Sem5`, `CSE`, `Sem4`, filename) and `"No notes found."` empty state verified |
+| File download | Local & AWS S3 | Local `HTTP 200` byte match; S3 `HTTP 302` to 60s regional SigV4 presigned URL → S3 `HTTP 200` byte match |
+| File deletion | Local & AWS S3 | `POST /delete/<key>` → `HTTP 302`; temporary test objects removed while existing PDFs remained intact |
+| Validation & CSRF enforcement | Local & AWS S3 | Disallowed extensions (`.py`, `.exe`) and invalid categories → `HTTP 400`; missing CSRF → `HTTP 403` |
+| Repository secret scan | Git index | `0` credential, token, account ID, or private key patterns across all tracked files |
+
+---
+
+## Future Improvements
+
+- **User Authentication & Access Control:** Add Amazon Cognito or Flask-Login authentication with per-user S3 prefixes (`notes/<user_id>/...`) before ever exposing the service publicly.
+- **External Session/CSRF Store:** Move CSRF state out of in-memory process globals (e.g., signed `Flask-WTF` cookies or Redis) so Gunicorn can scale horizontally across multiple workers.
+- **HTTPS Reverse Proxy:** Place Nginx/Caddy with TLS in front of Gunicorn if transitioning from private SSH-tunnel access to an authenticated internal or public domain.
+- **Deep File Inspection & Malware Scanning:** Validate file magic bytes (not just filename extensions) and integrate asynchronous S3 event-driven scanning (AWS Lambda + ClamAV).
+- **Metadata Indexing & Pagination:** Store object metadata in Amazon DynamoDB to support fast server-side filtering, pagination, and audit logs as bucket size grows.
+- **CI/CD Automation:** Add a GitHub Actions workflow to run `test_demo.py`, linting, and automated secret scanning on pull requests.
