@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign In | CloudVault</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var saved = JSON.parse(localStorage.getItem("cloudvault_prefs_v1") || "{}");
+        var theme = saved.theme || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="auth-shell">
+    <section class="auth-card" aria-labelledby="loginTitle">
+      <div class="auth-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="auth-brand-title">CloudVault</h1>
+          <p class="auth-brand-sub">Smart Academic Cloud Storage</p>
+        </div>
+      </div>
+
+      <div class="auth-heading">
+        <h2 id="loginTitle">Sign in to your account</h2>
+        <p>Access your department study notes and cloud vault</p>
+      </div>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, msg in messages %}
+          <div class="auth-alert {% if category == 'success' %}is-success{% elif category == 'error' %}is-error{% else %}is-info{% endif %}" role="status">{{ msg }}</div>
+        {% endfor %}
+      {% endwith %}
+
+      {% if error %}
+      <div class="auth-alert is-error" role="alert">{{ error }}</div>
+      {% endif %}
+
+      <form class="auth-form" method="post" action="{{ url_for('auth.login') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if next_url %}
+        <input type="hidden" name="next" value="{{ next_url }}">
+        {% endif %}
+
+        <div class="field">
+          <label for="loginUsername">Username or Email</label>
+          <input id="loginUsername" class="control" type="text" name="username" autocomplete="username" required autofocus>
+        </div>
+
+        <div class="field">
+          <label for="loginPassword">Password</label>
+          <input id="loginPassword" class="control" type="password" name="password" autocomplete="current-password" required>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width:100%">Sign In</button>
+      </form>
+
+      <div class="auth-footer">
+        {% if registration_enabled %}
+        <span>New student? <a class="auth-link" href="{{ url_for('auth.register') }}">Create an account</a></span>
+        {% else %}
+        <span>Registration is closed by the administrator.</span>
+        {% endif %}
+      </div>
+    </section>
+  </main>
+</body>
+</html>

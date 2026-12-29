@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Admin Console | CloudVault</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var saved = JSON.parse(localStorage.getItem("cloudvault_prefs_v1") || "{}");
+        var theme = saved.theme || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Admin navigation">
+      <div class="sidebar-header">
+        <a href="{{ url_for('index') }}" class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-name">CloudVault</h1>
+            <p class="brand-subtitle">Admin Control Plane</p>
+          </div>
+        </a>
+        <button id="sidebarClose" type="button" class="sidebar-close" aria-label="Close navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <nav aria-label="Admin sections">
+          <div class="nav-label">Navigation</div>
+          <ul class="nav-list">
+            <li><a class="nav-btn is-active" href="{{ url_for('admin.dashboard') }}"><span>Admin Overview</span></a></li>
+            <li><a class="nav-btn" href="#usersPanel"><span>User Management</span></a></li>
+            <li><a class="nav-btn" href="#reconcilePanel"><span>Reconciliation</span></a></li>
+            <li><a class="nav-btn" href="#auditPanel"><span>Audit Logs</span></a></li>
+            <li><a class="nav-btn" href="{{ url_for('index') }}"><span>My Vault</span></a></li>
+          </ul>
+        </nav>
+      </div>
+
+      <div class="storage-widget">
+        <div class="storage-widget-head">
+          <span>System Storage</span>
+          <span>{{ mode }}</span>
+        </div>
+        <div class="storage-meta">
+          <span>Used</span>
+          <span class="js-format-size" data-bytes="{{ stats.used_storage }}">{{ stats.used_storage }} B</span>
+        </div>
+        <div class="storage-meta" style="margin-top:4px">
+          <span>Reserved</span>
+          <span class="js-format-size" data-bytes="{{ stats.reserved_storage }}">{{ stats.reserved_storage }} B</span>
+        </div>
+        <div class="storage-meta" style="margin-top:4px">
+          <span>Available</span>
+          <span class="js-format-size" data-bytes="{{ stats.available_storage }}">{{ stats.available_storage }} B</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggle" type="button" class="menu-toggle" aria-label="Open navigation menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div class="page-title-wrap">
+            <h2>Administrator Console</h2>
+            <p>Users, atomic quotas, reconciliation recovery, and audit logs</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          {% if not reauth_valid %}
+          <a href="{{ url_for('auth.reauth', next=url_for('admin.dashboard')) }}" class="btn btn-primary btn-sm">Confirm Password</a>
+          {% endif %}
+          <div class="user-pill">
+            <span class="user-name-text">{{ current_user.username }}</span>
+            <span class="role-badge is-admin">{{ current_user.role }}</span>
+          </div>
+          <form class="inline-form" method="post" action="{{ url_for('auth.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="icon-btn">Logout</button>
+          </form>
+          <button id="themeToggleBtn" type="button" class="icon-btn" aria-label="Toggle light or dark mode">
+            <span id="themeBtnLabel">Dark Mode</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% for category, msg in messages %}
+            <div class="auth-alert {% if category == 'success' %}is-success{% elif category == 'error' %}is-error{% else %}is-info{% endif %}" role="status">{{ msg }}</div>
+          {% endfor %}
+        {% endwith %}
+
+        {% if not reauth_valid %}
+        <div class="notice-banner" role="status">
+          <div>
+            <strong>Reauthentication Required for Mutations:</strong> Your elevated admin confirmation window has expired. <a class="auth-link" href="{{ url_for('auth.reauth', next=url_for('admin.dashboard')) }}">Confirm your password</a> before modifying roles, quotas, account status, or reservations.
+          </div>
+        </div>
+        {% endif %}
+
+        <!-- Real Database KPIs -->
+        <section class="kpi-grid admin-kpi-grid" aria-label="System statistics">
+          <article class="kpi-card">
+            <div>
+              <p class="kpi-label">Total Users</p>
+              <p class="kpi-value">{{ stats.total_users }}</p>
+              <p class="kpi-sub">{{ stats.active_users }} active · {{ stats.suspended_users }} suspended</p>
+            </div>
+          </article>
+          <article class="kpi-card">
+            <div>
+              <p class="kpi-label">Total Files</p>
+              <p class="kpi-value">{{ stats.total_files }}</p>
+              <p class="kpi-sub">User-isolated FileRecords</p>
+            </div>
+          </article>
+          <article class="kpi-card">
+            <div>
+              <p class="kpi-label">Used Storage</p>
+              <p class="kpi-value js-format-size" data-bytes="{{ stats.used_storage }}">{{ stats.used_storage }} B</p>
+              <p class="kpi-sub">Reserved: <span class="js-format-size" data-bytes="{{ stats.reserved_storage }}">{{ stats.reserved_storage }} B</span></p>
+            </div>
+          </article>
+          <article class="kpi-card">
+            <div>
+              <p class="kpi-label">Available Global Storage</p>
+              <p class="kpi-value js-format-size" data-bytes="{{ stats.available_storage }}">{{ stats.available_storage }} B</p>
+              <p class="kpi-sub">Cap: <span class="js-format-size" data-bytes="{{ stats.global_cap }}">{{ stats.global_cap }} B</span></p>
+            </div>
+          </article>
+        </section>
+
+        <!-- Paginated User Management -->
+        <section id="usersPanel" class="panel" aria-labelledby="usersHeading">
+          <div class="panel-header">
+            <div>
+              <h3 id="usersHeading" class="panel-title">User Management</h3>
+              <p class="panel-subtitle">Private student file contents remain isolated and inaccessible to administrators</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <form class="toolbar" method="get" action="{{ url_for('admin.dashboard') }}">
+              <div class="search-form">
+                <input class="control" name="user_q" value="{{ user_q }}" placeholder="Search username or email…" aria-label="Search users">
+                <select class="control" name="user_role" style="width:auto" aria-label="Filter role">
+                  <option value="ALL" {% if user_role == 'ALL' %}selected{% endif %}>All Roles</option>
+                  <option value="student" {% if user_role == 'student' %}selected{% endif %}>Student</option>
+                  <option value="admin" {% if user_role == 'admin' %}selected{% endif %}>Admin</option>
+                </select>
+                <select class="control" name="user_status" style="width:auto" aria-label="Filter status">
+                  <option value="ALL" {% if user_status == 'ALL' %}selected{% endif %}>All Status</option>
+                  <option value="active" {% if user_status == 'active' %}selected{% endif %}>Active</option>
+                  <option value="suspended" {% if user_status == 'suspended' %}selected{% endif %}>Suspended</option>
+                </select>
+                <button type="submit" class="btn btn-navy">Filter</button>
+                <a href="{{ url_for('admin.dashboard') }}" class="btn btn-secondary">Reset</a>
+              </div>
+            </form>
+
+            <div class="table-wrap">
+              <table class="file-table">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Usage / Quota</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for u in users_pagination.items %}
+                  {% set ustat = usage_rows.get(u.id, {'used': 0, 'reserved': 0, 'files': 0}) %}
+                  <tr>
+                    <td>
+                      <strong>{{ u.username }}</strong>
+                      <span class="file-ext">{{ u.email }} · {{ u.department }}</span>
+                    </td>
+                    <td><span class="role-badge {% if u.role == 'admin' %}is-admin{% endif %}">{{ u.role }}</span></td>
+                    <td>
+                      {% if u.is_active %}
+                      <span class="badge badge-dept">Active</span>
+                      {% else %}
+                      <span class="badge badge-sem">Suspended</span>
+                      {% endif %}
+                    </td>
+                    <td>
+                      <span class="js-format-size" data-bytes="{{ ustat.get('used', 0) }}">{{ ustat.get('used', 0) }} B</span>
+                      {% if ustat.get('reserved', 0) > 0 %}
+                      (+<span class="js-format-size" data-bytes="{{ ustat.get('reserved', 0) }}">{{ ustat.get('reserved', 0) }} B</span> res)
+                      {% endif %}
+                      / <span class="js-format-size" data-bytes="{{ u.storage_quota_bytes }}">{{ u.storage_quota_bytes }} B</span>
+                      <span class="file-ext">{{ ustat.get('files', 0) }} files</span>
+                    </td>
+                    <td>
+                      <div class="admin-actions">
+                        <form class="inline-form" method="post" action="{{ url_for('admin.toggle_user_status', user_id=u.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <button type="submit" class="btn btn-sm {% if u.is_active %}btn-danger-ghost{% else %}btn-secondary{% endif %}">
+                            {{ 'Suspend' if u.is_active else 'Reactivate' }}
+                          </button>
+                        </form>
+                        <form class="inline-form" method="post" action="{{ url_for('admin.update_user_role', user_id=u.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="role" value="{{ 'student' if u.role == 'admin' else 'admin' }}">
+                          <button type="submit" class="btn btn-secondary btn-sm">
+                            {{ 'Demote' if u.role == 'admin' else 'Make Admin' }}
+                          </button>
+                        </form>
+                        <form class="inline-form admin-quota-form" method="post" action="{{ url_for('admin.update_user_quota', user_id=u.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input class="control control-sm" type="number" name="quota_bytes" value="{{ u.storage_quota_bytes }}" min="1" aria-label="Quota bytes for {{ u.username }}">
+                          <button type="submit" class="btn btn-primary btn-sm">Set Bytes</button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                  {% else %}
+                  <tr><td colspan="5">No matching users found.</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="pagination-bar">
+              <span>Page {{ users_pagination.page }} of {{ users_pagination.pages or 1 }} ({{ users_pagination.total }} users)</span>
+              <div class="pagination-links">
+                {% if users_pagination.has_prev %}
+                <a class="btn btn-secondary btn-sm" href="{{ url_for('admin.dashboard', user_page=users_pagination.prev_num, user_q=user_q, user_role=user_role, user_status=user_status, audit_page=logs_pagination.page, audit_action=audit_action, audit_result=audit_result) }}">Previous</a>
+                {% endif %}
+                {% if users_pagination.has_next %}
+                <a class="btn btn-secondary btn-sm" href="{{ url_for('admin.dashboard', user_page=users_pagination.next_num, user_q=user_q, user_role=user_role, user_status=user_status, audit_page=logs_pagination.page, audit_action=audit_action, audit_result=audit_result) }}">Next</a>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Read-Only Reconciliation & Guarded Reservation Recovery -->
+        <section id="reconcilePanel" class="panel" aria-labelledby="reconcileHeading">
+          <div class="panel-header">
+            <div>
+              <h3 id="reconcileHeading" class="panel-title">Storage Reconciliation &amp; Reservation Recovery</h3>
+              <p class="panel-subtitle">
+                Read-only scan: {{ reconciliation.stale_reservations|length }} stale reservations ·
+                {{ reconciliation.orphan_objects|length }} orphan objects ·
+                {{ reconciliation.missing_objects|length }} missing objects
+              </p>
+            </div>
+          </div>
+          <div class="panel-body">
+            {% if reconciliation.stale_reservations %}
+            <div class="table-wrap" style="margin-bottom:16px">
+              <table class="file-table">
+                <thead>
+                  <tr><th>Reservation ID</th><th>User</th><th>Status</th><th>Size</th><th>Storage Key</th><th style="text-align:right">Recovery</th></tr>
+                </thead>
+                <tbody>
+                  {% for sr in reconciliation.stale_reservations %}
+                  <tr>
+                    <td><code>{{ sr.id }}</code></td>
+                    <td>{{ sr.username }}</td>
+                    <td><span class="badge badge-sem">{{ sr.status }}</span></td>
+                    <td><span class="js-format-size" data-bytes="{{ sr.size_bytes }}">{{ sr.size_bytes }} B</span></td>
+                    <td><span class="file-ext">{{ sr.storage_key }}</span></td>
+                    <td style="text-align:right">
+                      <form class="inline-form" method="post" action="{{ url_for('admin.recover_reservation', res_id=sr.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-primary btn-sm">Verify &amp; Release</button>
+                      </form>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% else %}
+            <p class="panel-subtitle">No stale or cleanup-pending upload reservations detected.</p>
+            {% endif %}
+
+            {% if reconciliation.orphan_objects %}
+            <p class="panel-subtitle" style="margin-top:12px"><strong>Orphan Objects (Read-Only):</strong> {{ reconciliation.orphan_objects|length }} unmatched object(s) in storage.</p>
+            {% endif %}
+            {% if reconciliation.missing_objects %}
+            <p class="panel-subtitle" style="margin-top:6px"><strong>Missing Objects (Read-Only):</strong> {{ reconciliation.missing_objects|length }} FileRecord(s) missing from storage.</p>
+            {% endif %}
+          </div>
+        </section>
+
+        <!-- Paginated Audit Logs -->
+        <section id="auditPanel" class="panel" aria-labelledby="auditHeading">
+          <div class="panel-header">
+            <div>
+              <h3 id="auditHeading" class="panel-title">Security &amp; Administrative Audit Logs</h3>
+              <p class="panel-subtitle">Recorded events without credentials, tokens, or presigned URLs</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <form class="toolbar" method="get" action="{{ url_for('admin.dashboard') }}">
+              <div class="search-form">
+                <select class="control" name="audit_action" style="width:auto" aria-label="Filter action">
+                  <option value="ALL">All Actions</option>
+                  {% for act in distinct_actions %}
+                  <option value="{{ act }}" {% if audit_action == act %}selected{% endif %}>{{ act }}</option>
+                  {% endfor %}
+                </select>
+                <select class="control" name="audit_result" style="width:auto" aria-label="Filter result">
+                  <option value="ALL">All Results</option>
+                  {% for res_opt in ['success', 'denied', 'blocked', 'failed', 'info'] %}
+                  <option value="{{ res_opt }}" {% if audit_result == res_opt %}selected{% endif %}>{{ res_opt }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn btn-navy">Filter Logs</button>
+              </div>
+            </form>
+
+            <div class="table-wrap">
+              <table class="file-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>Result</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for log in logs_pagination.items %}
+                  <tr>
+                    <td><span class="file-ext">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</span></td>
+                    <td>{{ log.actor_username or (log.user.username if log.user else 'system') }}</td>
+                    <td><code>{{ log.action }}</code></td>
+                    <td>{{ log.target_label or log.target_key or '—' }}</td>
+                    <td><span class="badge badge-dept">{{ log.result }}</span></td>
+                    <td>{{ log.detail or '' }}</td>
+                  </tr>
+                  {% else %}
+                  <tr><td colspan="6">No audit events recorded.</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="pagination-bar">
+              <span>Page {{ logs_pagination.page }} of {{ logs_pagination.pages or 1 }} ({{ logs_pagination.total }} events)</span>
+              <div class="pagination-links">
+                {% if logs_pagination.has_prev %}
+                <a class="btn btn-secondary btn-sm" href="{{ url_for('admin.dashboard', audit_page=logs_pagination.prev_num, audit_action=audit_action, audit_result=audit_result, user_page=users_pagination.page, user_q=user_q, user_role=user_role, user_status=user_status) }}">Previous</a>
+                {% endif %}
+                {% if logs_pagination.has_next %}
+                <a class="btn btn-secondary btn-sm" href="{{ url_for('admin.dashboard', audit_page=logs_pagination.next_num, audit_action=audit_action, audit_result=audit_result, user_page=users_pagination.page, user_q=user_q, user_role=user_role, user_status=user_status) }}">Next</a>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

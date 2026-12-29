@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create Account | CloudVault</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var saved = JSON.parse(localStorage.getItem("cloudvault_prefs_v1") || "{}");
+        var theme = saved.theme || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="auth-shell">
+    <section class="auth-card" aria-labelledby="registerTitle">
+      <div class="auth-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="auth-brand-title">CloudVault</h1>
+          <p class="auth-brand-sub">Smart Academic Cloud Storage</p>
+        </div>
+      </div>
+
+      <div class="auth-heading">
+        <h2 id="registerTitle">Create student account</h2>
+        <p>Register to manage your academic storage space</p>
+      </div>
+
+      {% if error %}
+      <div class="auth-alert is-error" role="alert">{{ error }}</div>
+      {% endif %}
+
+      {% if registration_enabled %}
+      <form class="auth-form" method="post" action="{{ url_for('auth.register') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <div class="field">
+          <label for="regUsername">Username</label>
+          <input id="regUsername" class="control" type="text" name="username" value="{{ form_data.get('username', '') }}" minlength="3" maxlength="64" pattern="[A-Za-z0-9_.\-]{3,64}" autocomplete="username" required autofocus>
+        </div>
+
+        <div class="field">
+          <label for="regEmail">Email Address</label>
+          <input id="regEmail" class="control" type="email" name="email" value="{{ form_data.get('email', '') }}" maxlength="120" autocomplete="email" required>
+        </div>
+
+        <div class="field">
+          <label for="regDept">Department</label>
+          <select id="regDept" class="control" name="department" required>
+            {% for d in departments %}
+            <option value="{{ d }}" {% if form_data.get('department') == d %}selected{% endif %}>{{ d }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="regPassword">Password</label>
+            <input id="regPassword" class="control" type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+          </div>
+          <div class="field">
+            <label for="regConfirm">Confirm Password</label>
+            <input id="regConfirm" class="control" type="password" name="confirm_password" minlength="8" maxlength="128" autocomplete="new-password" required>
+          </div>
+        </div>
+
+        {% if invite_required %}
+        <div class="field">
+          <label for="regInvite">Invitation Code</label>
+          <input id="regInvite" class="control" type="password" name="invite_code" autocomplete="off" required>
+        </div>
+        {% endif %}
+
+        <button type="submit" class="btn btn-primary" style="width:100%">Create Account</button>
+      </form>
+      {% else %}
+      <div class="auth-alert is-info" role="status">
+        Registration is currently disabled by the administrator. Please sign in with an existing account.
+      </div>
+      {% endif %}
+
+      <div class="auth-footer">
+        <span>Already have an account? <a class="auth-link" href="{{ url_for('auth.login') }}">Sign in</a></span>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

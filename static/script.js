@@ -136,7 +136,7 @@
   }
 
   function computeDashboardAndSidebarStats() {
-    const rows = Array.from(document.querySelectorAll("#tableBody tr[data-key]"));
+    const rows = Array.from(document.querySelectorAll("#tableBody tr[data-id]"));
     let totalBytes = 0;
     let pdfCount = 0;
     let pdfBytes = 0;
@@ -213,7 +213,10 @@
 
     if (sidebarStorageUsed) sidebarStorageUsed.textContent = formatBytes(totalBytes) + " used";
     if (sidebarStorageFiles) {
-      sidebarStorageFiles.textContent = rows.length + (rows.length === 1 ? " file" : " files");
+      const maxFiles = sidebarStorageFiles.getAttribute("data-max-files");
+      sidebarStorageFiles.textContent = maxFiles
+        ? rows.length + " / " + maxFiles + " files"
+        : rows.length + (rows.length === 1 ? " file" : " files");
     }
 
     if (segPdf && segImg && segTxt) {
@@ -262,8 +265,8 @@
     const gridWrap = document.getElementById("gridContainer");
     if (!tableBody || !gridWrap) return;
 
-    const tableRows = Array.from(tableBody.querySelectorAll("tr[data-key]"));
-    const gridCards = Array.from(gridWrap.querySelectorAll("article[data-key]"));
+    const tableRows = Array.from(tableBody.querySelectorAll("tr[data-id]"));
+    const gridCards = Array.from(gridWrap.querySelectorAll("article[data-id]"));
 
     const comparator = (a, b) => {
       const nameA = (a.getAttribute("data-name") || "").toLowerCase();
@@ -445,6 +448,13 @@
     }
   }
 
+  function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta && meta.getAttribute("content")) return meta.getAttribute("content");
+    const input = document.querySelector('input[name="csrf_token"]');
+    return input ? input.value : "";
+  }
+
   function syncFromHtmlResponse(htmlText) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlText, "text/html");
@@ -461,10 +471,34 @@
       curGrid.innerHTML = newGrid.innerHTML;
     }
 
-    const newTokenEl = doc.querySelector('#uploadForm input[name="token"]');
-    const curTokenEl = document.querySelector('#uploadForm input[name="token"]');
-    if (newTokenEl && curTokenEl) {
-      curTokenEl.value = newTokenEl.value;
+    const newMeta = doc.querySelector('meta[name="csrf-token"]');
+    const curMeta = document.querySelector('meta[name="csrf-token"]');
+    if (newMeta && curMeta) {
+      curMeta.setAttribute("content", newMeta.getAttribute("content") || "");
+    }
+    const freshToken = (newMeta && newMeta.getAttribute("content")) || "";
+    if (freshToken) {
+      document.querySelectorAll('input[name="csrf_token"]').forEach((el) => {
+        el.value = freshToken;
+      });
+    }
+
+    const newReserved = doc.getElementById("sidebarStorageReserved");
+    const curReserved = document.getElementById("sidebarStorageReserved");
+    if (newReserved && curReserved) {
+      curReserved.setAttribute("data-bytes", newReserved.getAttribute("data-bytes") || "0");
+    }
+
+    const newAvail = doc.getElementById("sidebarStorageAvailable");
+    const curAvail = document.getElementById("sidebarStorageAvailable");
+    if (newAvail && curAvail) {
+      curAvail.setAttribute("data-bytes", newAvail.getAttribute("data-bytes") || "0");
+    }
+
+    const newFilesMeta = doc.getElementById("sidebarStorageFiles");
+    const curFilesMeta = document.getElementById("sidebarStorageFiles");
+    if (newFilesMeta && curFilesMeta) {
+      curFilesMeta.textContent = newFilesMeta.textContent;
     }
 
     computeDashboardAndSidebarStats();
@@ -569,6 +603,10 @@
 
       const xhr = new XMLHttpRequest();
       xhr.open("POST", uploadForm.action, true);
+      const csrfToken = getCsrfToken();
+      if (csrfToken) {
+        xhr.setRequestHeader("X-CSRFToken", csrfToken);
+      }
 
       if (xhr.upload && progressFill && progressPct) {
         xhr.upload.onprogress = (ev) => {
@@ -698,8 +736,10 @@
           '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg> Deleting…';
 
         try {
+          const csrfToken = getCsrfToken();
           const resp = await fetch(formToSubmit.action, {
             method: "POST",
+            headers: csrfToken ? { "X-CSRFToken": csrfToken } : {},
             body: new FormData(formToSubmit)
           });
           if (!resp.ok) {

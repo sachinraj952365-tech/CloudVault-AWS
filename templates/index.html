@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>CloudVault | Smart Academic Cloud Storage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,17 +21,17 @@
 </head>
 <body>
   {% set stats = namespace(pdf_count=0, pdf_bytes=0, img_count=0, img_bytes=0, depts=[]) %}
-  {% for key, d, s, name, size in rows %}
-    {% set lname = name.lower() %}
+  {% for rec in rows %}
+    {% set lname = rec.original_filename.lower() %}
     {% if lname.endswith('.pdf') %}
       {% set stats.pdf_count = stats.pdf_count + 1 %}
-      {% set stats.pdf_bytes = stats.pdf_bytes + size %}
+      {% set stats.pdf_bytes = stats.pdf_bytes + rec.size_bytes %}
     {% elif lname.endswith('.png') or lname.endswith('.jpg') or lname.endswith('.jpeg') %}
       {% set stats.img_count = stats.img_count + 1 %}
-      {% set stats.img_bytes = stats.img_bytes + size %}
+      {% set stats.img_bytes = stats.img_bytes + rec.size_bytes %}
     {% endif %}
-    {% if d not in stats.depts %}
-      {% set _ = stats.depts.append(d) %}
+    {% if rec.department not in stats.depts %}
+      {% set _ = stats.depts.append(rec.department) %}
     {% endif %}
   {% endfor %}
 
@@ -95,6 +96,16 @@
                 <span>Settings</span>
               </button>
             </li>
+            {% if current_user.role == 'admin' %}
+            <li>
+              <a class="nav-btn" href="{{ url_for('admin.dashboard') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                <span>Admin Console</span>
+              </a>
+            </li>
+            {% endif %}
           </ul>
         </nav>
 
@@ -117,7 +128,7 @@
                   <span class="dept-dot" aria-hidden="true"></span>
                   <span>{{ d }}</span>
                 </span>
-                <span class="dept-count">{{ rows|selectattr('1', 'equalto', d)|list|length }}</span>
+                <span class="dept-count">{{ rows|selectattr('department', 'equalto', d)|list|length }}</span>
               </button>
             </li>
             {% endfor %}
@@ -137,8 +148,20 @@
           <div id="segTxt" class="storage-seg-txt" style="width: 0%"></div>
         </div>
         <div class="storage-meta">
-          <span id="sidebarStorageUsed">{{ total }} bytes used</span>
-          <span id="sidebarStorageFiles">{{ rows|length }} files</span>
+          <span id="sidebarStorageUsed">{{ used_bytes }} bytes used</span>
+          <span id="sidebarStorageFiles" data-max-files="{{ max_files_per_user }}">{{ user_file_count }} / {{ max_files_per_user }} files</span>
+        </div>
+        <div class="storage-meta" style="margin-top:4px">
+          <span>Reserved</span>
+          <span id="sidebarStorageReserved" class="js-format-size" data-bytes="{{ reserved_bytes }}">{{ reserved_bytes }} bytes</span>
+        </div>
+        <div class="storage-meta" style="margin-top:4px">
+          <span>Available</span>
+          <span id="sidebarStorageAvailable" class="js-format-size" data-bytes="{{ available_bytes }}">{{ available_bytes }} bytes</span>
+        </div>
+        <div class="storage-meta" style="margin-top:4px">
+          <span>Quota</span>
+          <span id="sidebarQuotaLimit" class="js-format-size" data-bytes="{{ quota_bytes }}">{{ quota_bytes }} bytes</span>
         </div>
         <div class="storage-legend">
           <span class="legend-item"><span class="legend-dot" style="background:#ef4444"></span>PDF</span>
@@ -169,6 +192,24 @@
             <span class="mode-label-prefix">Storage:</span>
             <b>{{ mode }}</b>
           </div>
+
+          <div class="user-pill" title="Signed-in account">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+            </svg>
+            <span class="user-name-text">{{ current_user.username }}</span>
+            <span class="role-badge {% if current_user.role == 'admin' %}is-admin{% endif %}">{{ current_user.role }}</span>
+          </div>
+
+          <form class="inline-form" method="post" action="{{ url_for('auth.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button id="logoutBtn" type="submit" class="icon-btn" aria-label="Sign out">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+              </svg>
+              <span>Logout</span>
+            </button>
+          </form>
 
           <button id="themeToggleBtn" type="button" class="icon-btn" aria-label="Toggle light or dark mode">
             <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -256,7 +297,7 @@
 
           <div class="panel-body">
             <form id="uploadForm" action="/upload" method="post" enctype="multipart/form-data">
-              <input type="hidden" name="token" value="{{ token }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
               <div class="upload-layout">
                 <div>
@@ -415,11 +456,15 @@
                   </tr>
                 </thead>
                 <tbody id="tableBody">
-                  {% for key, d, s, name, size in rows %}
+                  {% for rec in rows %}
+                  {% set d = rec.department %}
+                  {% set s = rec.semester %}
+                  {% set name = rec.original_filename %}
+                  {% set size = rec.size_bytes %}
                   {% set lname = name.lower() %}
                   {% set ftype = 'pdf' if lname.endswith('.pdf') else ('img' if lname.endswith(('.png', '.jpg', '.jpeg')) else 'txt') %}
                   {% set fext = '.' + lname.rsplit('.', 1)[-1] if '.' in lname else '' %}
-                  <tr data-key="{{ key }}" data-dept="{{ d }}" data-sem="{{ s }}" data-name="{{ name }}" data-size="{{ size }}" data-ext="{{ fext }}">
+                  <tr data-id="{{ rec.id }}" data-dept="{{ d }}" data-sem="{{ s }}" data-name="{{ name }}" data-size="{{ size }}" data-ext="{{ fext }}">
                     <td>
                       <div class="file-cell">
                         <span class="file-type-badge {{ ftype }}" aria-hidden="true">
@@ -442,14 +487,14 @@
                     <td><span class="js-format-size" data-bytes="{{ size }}" title="{{ size }} bytes">{{ size }} bytes</span></td>
                     <td>
                       <div class="row-actions">
-                        <a href="{{ url_for('download', key=key) }}" class="btn btn-secondary btn-sm">
+                        <a href="{{ url_for('download', file_id=rec.id) }}" class="btn btn-secondary btn-sm">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
                           </svg>
                           Download
                         </a>
-                        <form class="inline-form js-delete-form" method="post" action="{{ url_for('delete', key=key) }}" data-filename="{{ name }}" data-dept="{{ d }}" data-sem="{{ s }}">
-                          <input type="hidden" name="token" value="{{ token }}">
+                        <form class="inline-form js-delete-form" method="post" action="{{ url_for('delete', file_id=rec.id) }}" data-filename="{{ name }}" data-dept="{{ d }}" data-sem="{{ s }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                           <button type="submit" class="btn btn-danger-ghost btn-sm">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                               <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
@@ -467,11 +512,15 @@
 
             <!-- Grid View -->
             <div id="gridContainer" class="file-grid" hidden>
-              {% for key, d, s, name, size in rows %}
+              {% for rec in rows %}
+              {% set d = rec.department %}
+              {% set s = rec.semester %}
+              {% set name = rec.original_filename %}
+              {% set size = rec.size_bytes %}
               {% set lname = name.lower() %}
               {% set ftype = 'pdf' if lname.endswith('.pdf') else ('img' if lname.endswith(('.png', '.jpg', '.jpeg')) else 'txt') %}
               {% set fext = '.' + lname.rsplit('.', 1)[-1] if '.' in lname else '' %}
-              <article class="file-card" data-key="{{ key }}" data-dept="{{ d }}" data-sem="{{ s }}" data-name="{{ name }}" data-size="{{ size }}" data-ext="{{ fext }}">
+              <article class="file-card" data-id="{{ rec.id }}" data-dept="{{ d }}" data-sem="{{ s }}" data-name="{{ name }}" data-size="{{ size }}" data-ext="{{ fext }}">
                 <div class="file-card-top">
                   <span class="file-type-badge {{ ftype }}" aria-hidden="true">
                     {% if ftype == 'pdf' %}
@@ -492,9 +541,9 @@
                   </div>
                 </div>
                 <div class="file-card-actions">
-                  <a href="{{ url_for('download', key=key) }}" class="btn btn-secondary btn-sm">Download</a>
-                  <form class="inline-form js-delete-form" method="post" action="{{ url_for('delete', key=key) }}" data-filename="{{ name }}" data-dept="{{ d }}" data-sem="{{ s }}">
-                    <input type="hidden" name="token" value="{{ token }}">
+                  <a href="{{ url_for('download', file_id=rec.id) }}" class="btn btn-secondary btn-sm">Download</a>
+                  <form class="inline-form js-delete-form" method="post" action="{{ url_for('delete', file_id=rec.id) }}" data-filename="{{ name }}" data-dept="{{ d }}" data-sem="{{ s }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-danger-ghost btn-sm">Delete</button>
                   </form>
                 </div>
@@ -575,7 +624,7 @@
                   <li><span>Max Upload Size</span><strong>5 MiB</strong></li>
                   <li><span>Allowed Extensions</span><strong>.txt, .pdf, .png, .jpg, .jpeg</strong></li>
                   <li><span>Duplicate Handling</span><strong>UUID4 Key Prefix</strong></li>
-                  <li><span>CSRF Protection</span><strong>Active (Session Token)</strong></li>
+                  <li><span>CSRF Protection</span><strong>Active (Per-Session Token)</strong></li>
                 </ul>
               </div>
             </div>
